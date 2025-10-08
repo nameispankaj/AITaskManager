@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>AI Task Manager</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<meta name="theme-color" content="#0b0f14"/>
+
+<!-- Google Identity Services -->
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+
+<!-- Firebase (compat) -->
+<script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-messaging-compat.js"></script>
+
+<style>
+:root {
+  --bg:#0b0f14; --card:#12171d; --elevate:#1a212a; --text:#e9eef6; --muted:#aab6c5;
+  --accent:#45a1ff; --urgent:#ff5066; --high:#ffb84d; --medium:#51d07d; --border:#26313f;
+  --ok:#3ddc84; --danger:#ff5a5f; --shadow:0 10px 30px rgba(0,0,0,.4);
+  --radius:16px;
+}
+html,body { margin:0; padding:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,Cantarell,Arial; }
+body { -webkit-font-smoothing:antialiased; }
+.app { max-width:560px; margin:0 auto; min-height:100dvh; display:flex; flex-direction:column; }
+
+.appbar {
+  position:sticky; top:0; z-index:50;
+  background:linear-gradient(180deg,rgba(18,23,29,.95),rgba(18,23,29,.7));
+  border-bottom:1px solid var(--border);
+  backdrop-filter:blur(10px);
+  padding:14px 16px 12px;
+  display:flex; align-items:center; gap:12px;
+}
+.logo { width:36px; height:36px; border-radius:10px; display:grid; place-items:center;
+  background:linear-gradient(135deg,var(--accent),#9ad2ff); color:#06101a; font-weight:900; }
+h1 { margin:0; font-size:18px; font-weight:700; }
+.subtitle { margin-left:auto; font-size:12px; color:var(--muted); }
+.right-actions { display:flex; gap:8px; }
+.icon-btn {
+  width:36px; height:36px; border:1px solid var(--border); background:#121821;
+  border-radius:10px; display:grid; place-items:center; font-weight:900; color:var(--text); cursor:pointer;
+}
+
+.content { flex:1; padding:16px; display:flex; flex-direction:column; gap:16px; }
+
+.card { background:linear-gradient(180deg,#1a212a,#0e1217); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); }
+.list-card { padding:8px; display:grid; gap:8px; }
+
+.chips { display:flex; flex-wrap:wrap; gap:8px; padding:4px 4px 6px; }
+.chip {
+  border:1px solid var(--border); background:#121821; color:var(--muted);
+  border-radius:20px; padding:8px 12px; font-size:12px; cursor:pointer;
+}
+.chip.active { color:var(--text); border-color:var(--accent); background:#1a2330; }
+
+.loading, .empty { text-align:center; color:var(--muted); padding:24px 8px; font-size:14px; }
+
+.task {
+  display:grid; grid-template-columns:auto 1fr auto; gap:12px; align-items:center;
+  border:1px solid var(--border); background:linear-gradient(180deg,#121820,#0f141a);
+  border-radius:12px; padding:12px;
+}
+.task.done { opacity:.65; filter:grayscale(.3); }
+.task .left { display:grid; place-items:center; }
+.task .left input { width:20px; height:20px; accent-color:var(--ok); cursor:pointer; }
+.task .title { font-size:14px; font-weight:700; word-break:break-word; }
+.task .meta { display:flex; gap:8px; flex-wrap:wrap; font-size:12px; color:var(--muted); }
+.badge {
+  font-size:11px; border:1px solid var(--border); padding:4px 8px; border-radius:999px;
+  background:#182028;
+}
+.badge.urgent { background:linear-gradient(135deg,var(--urgent),#ff7a8a); color:#fff; border:none; }
+.badge.high { background:linear-gradient(135deg,var(--high),#ffd699); color:#1a1406; border:none; }
+.badge.medium { background:linear-gradient(135deg,var(--medium),#a4f0c5); color:#0f2016; border:none; }
+
+.fab {
+  position:fixed; right:20px; bottom:20px; width:56px; height:56px; border-radius:50%;
+  border:0; background:linear-gradient(135deg,var(--accent),#9ad2ff); color:#06101a;
+  font-weight:900; font-size:22px; display:grid; place-items:center;
+  box-shadow:0 10px 24px rgba(69,161,255,.35); cursor:pointer; z-index:200;
+}
+.fab:active { transform:translateY(1px) scale(.98); }
+
+/* Modals */
+.modal-wrap { position:fixed; inset:0; display:none; align-items:flex-end; justify-content:center; z-index:300; }
+.modal-wrap.open { display:flex; }
+.modal-overlay { position:absolute; inset:0; background:rgba(0,0,0,.55); backdrop-filter:blur(4px); }
+.modal {
+  position:relative; width:100%; max-width:560px;
+  background:linear-gradient(180deg,#1a212a,#0e1217); border:1px solid var(--border); border-bottom:0;
+  border-top-left-radius:16px; border-top-right-radius:16px;
+  box-shadow:0 -10px 30px rgba(0,0,0,.45); animation:modalUp .2s ease-out;
+  max-height:92dvh; overflow:auto;
+}
+@keyframes modalUp { from { transform:translateY(25px); opacity:0; } to { transform:translateY(0); opacity:1; } }
+.modal-header { padding:14px 16px 8px; border-bottom:1px solid var(--border); display:flex; gap:10px; align-items:center; }
+.modal-title { margin:0; font-size:16px; font-weight:800; }
+.modal-body { padding:14px 16px; display:grid; gap:12px; }
+.modal-actions { padding:12px 16px 16px; display:flex; gap:10px; justify-content:flex-end; border-top:1px solid var(--border); }
+
+.btn {
+  appearance:none; border:0; border-radius:12px; padding:12px 14px; font-weight:700;
+  background:linear-gradient(135deg,var(--accent),#9ad2ff); color:#06101a; cursor:pointer;
+  box-shadow:0 8px 20px rgba(69,161,255,.35);
+}
+.btn.ghost { background:transparent; color:var(--text); border:1px solid var(--border); box-shadow:none; }
+.btn.danger { background:linear-gradient(135deg,var(--danger),#ff8a8e); color:#330c0d; box-shadow:0 8px 20px rgba(255,90,95,.25); }
+
+input[type=text], input[type=datetime-local], textarea {
+  width:100%; background:#1c2530; border:1px solid var(--border);
+  border-radius:10px; padding:12px; color:var(--text); outline:none;
+}
+input:focus, textarea:focus { border-color:var(--accent); background:#223041; }
+textarea { resize:vertical; min-height:70px; max-height:200px; }
+label { font-size:12px; color:var(--muted); }
+
+.login-wrap {
+  position:fixed; inset:0; display:none; place-items:center;
+  background:rgba(11,15,20,0.92); z-index:500;
+}
+.login-card {
+  width:90%; max-width:420px; background:linear-gradient(180deg,#1a212a,#0e1217);
+  border:1px solid var(--border); border-radius:16px; padding:20px; box-shadow:var(--shadow);
+  display:grid; gap:18px;
+}
+.login-title { font-size:20px; font-weight:900; text-align:center; margin:0 0 4px; }
+.gsi-btn-wrap { display:grid; place-items:center; }
+
+@media(min-width:700px){
+  .modal { border-radius:16px; }
+  .modal-wrap { align-items:center; }
+}
+</style>
+</head>
+<body>
+  <div class="app">
+    <div class="appbar">
+      <div class="logo">AI</div>
+      <h1>Task Manager</h1>
+      <div class="subtitle" id="statusText">Loading…</div>
+      <div class="right-actions">
+        <button class="icon-btn" id="refreshBtn" title="Refresh">↻</button>
+        <button class="icon-btn" id="logoutBtn" title="Logout">⎋</button>
+      </div>
+    </div>
+
+    <div class="content">
+      <section class="card list-card">
+        <div class="chips">
+          <div class="chip active" data-filter="all">All</div>
+          <div class="chip" data-filter="urgent">Urgent</div>
+          <div class="chip" data-filter="high">High</div>
+          <div class="chip" data-filter="medium">Medium</div>
+          <div class="chip" data-filter="open">Open</div>
+          <div class="chip" data-filter="done">Done</div>
+        </div>
+        <div class="loading" id="loadingTasks">Loading tasks…</div>
+        <div class="empty" id="emptyTasks" style="display:none;">No tasks yet. Tap the pencil to add one.</div>
+        <div id="tasks"></div>
+      </section>
+    </div>
+  </div>
+
+  <button class="fab" id="fabAdd" title="Add Task">✎</button>
+
+  <!-- Add Task Modal -->
+  <div class="modal-wrap" id="modalAddTask" aria-hidden="true">
+    <div class="modal-overlay" data-close="modalAddTask"></div>
+    <div class="modal" role="dialog" aria-labelledby="addTaskLabel">
+      <div class="modal-header"><h3 class="modal-title" id="addTaskLabel">Add Task</h3></div>
+      <div class="modal-body">
+        <div><label>Title</label><input type="text" id="addTitle" placeholder="e.g. Prepare project brief"></div>
+        <div><label>Description</label><textarea id="addDescription" placeholder="Optional details…"></textarea></div>
+        <div><label>Due date/time</label><input type="datetime-local" id="addDue"></div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" data-close="modalAddTask">Cancel</button>
+        <button class="btn" id="addSaveBtn">Add Task</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Task Modal -->
+  <div class="modal-wrap" id="modalEditTask" aria-hidden="true">
+    <div class="modal-overlay" data-close="modalEditTask"></div>
+    <div class="modal" role="dialog" aria-labelledby="editTaskLabel">
+      <div class="modal-header"><h3 class="modal-title" id="editTaskLabel">Edit Task</h3></div>
+      <div class="modal-body">
+        <div><label>Title</label><input type="text" id="editTitle"></div>
+        <div><label>Description</label><textarea id="editDescription"></textarea></div>
+        <div><label>Due date/time</label><input type="datetime-local" id="editDue"></div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <input type="checkbox" id="editCompleted"><label for="editCompleted" style="margin:0;">Mark as completed</label>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" data-close="modalEditTask">Cancel</button>
+        <button class="btn" id="editSaveBtn">Save changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Task Modal -->
+  <div class="modal-wrap" id="modalDeleteTask" aria-hidden="true">
+    <div class="modal-overlay" data-close="modalDeleteTask"></div>
+    <div class="modal" role="dialog" aria-labelledby="deleteTaskLabel">
+      <div class="modal-header"><h3 class="modal-title" id="deleteTaskLabel">Delete Task</h3></div>
+      <div class="modal-body">
+        <div style="color:var(--muted);">Delete this task?</div>
+        <div id="deleteTaskTitle" style="margin-top:6px;font-weight:800;"></div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" data-close="modalDeleteTask">Cancel</button>
+        <button class="btn danger" id="deleteConfirmBtn">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Login Overlay -->
+  <div class="login-wrap" id="loginWrap">
+    <div class="login-card">
+      <div class="login-title">Sign In</div>
+      <div class="gsi-btn-wrap"><div id="gsiBtn"></div></div>
+      <div style="font-size:12px;text-align:center;color:var(--muted);">
+        Sign in with Google to continue
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ===== CONFIG (REPLACE PLACEHOLDERS) ===== */
+const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwyV6IMvsarluREHf8XW051bb-Bwsrv1Y7GHWkJ5NVU-rvbp6IgHGl84NavPkHA4eyj/exec';
+const GOOGLE_CLIENT_ID = '188490729315-6p1t57o1p8kc8456b1cpep0splcmdo9l.apps.googleusercontent.com';
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCXY5cHyTqppryIIyRaYnrHMjkkPQqqGSA",
+  authDomain: "task-manager-e0d98.firebaseapp.com",
+  projectId: "task-manager-e0d98",
+  storageBucket: "task-manager-e0d98.firebasestorage.app",
+  messagingSenderId: "998946224917",
+  appId: "1:998946224917:web:a206a30ce614703644c71c",
+  measurementId: "G-X1S88CHQ3Q"
+};
+const VAPID_PUBLIC_KEY = "BNCvE3Za3q3NGvxBpHFvIqrQB5BArxdFSK5bNZgy0hGnb-V1-b2jG7c40k62Dq7OzUiILZG_FycXFrOmUkPedQE";
+
+/* ===== STATE ===== */
+let SESSION_TOKEN = localStorage.getItem('SESSION_TOKEN') || '';
+let TASKS = [];
+let CURRENT_FILTER='all';
+let EDIT_TASK=null;
+let DELETE_TASK_REF=null;
+
+/* ===== HELPERS ===== */
+const qs=s=>document.querySelector(s);
+const qsa=s=>Array.from(document.querySelectorAll(s));
+function setToken(t){ SESSION_TOKEN=t||''; if(t) localStorage.setItem('SESSION_TOKEN',t); else localStorage.removeItem('SESSION_TOKEN'); }
+function setStatusText(t){ const el=qs('#statusText'); if(el) el.textContent=t; }
+function addTokenToPayload(p){ if(SESSION_TOKEN) p.authToken=SESSION_TOKEN; return p; }
+function addTokenToUrl(url){ if(SESSION_TOKEN) url.searchParams.set('authToken',SESSION_TOKEN); return url; }
+function safeFetch(url,opts={}){
+  const o={...opts}; if(!o.headers) o.headers={};
+  if(!o.method || o.method.toUpperCase()==='POST'){
+    o.method='POST'; o.headers['Content-Type']='text/plain';
+  }
+  return fetch(url,o);
+}
+function ensureJson(r){ return r.json().catch(()=>({ok:false,error:'Bad JSON'})); }
+function formatDateTime(s){
+  if(!s) return 'No date';
+  const d=new Date(s); if(isNaN(d)) return s;
+  const now=new Date();
+  const opt={month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'};
+  if(d.getFullYear()!==now.getFullYear()) opt.year='numeric';
+  return d.toLocaleString(undefined,opt);
+}
+function toLocalDateTimeValue(iso){
+  if(!iso) return '';
+  const d=new Date(iso); if(isNaN(d)) return '';
+  const pad=n=>String(n).padStart(2,'0');
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function showLogin(show=true){ qs('#loginWrap').style.display=show?'grid':'none'; if(show) setStatusText('Sign-in required'); }
+
+/* ===== GOOGLE SIGN-IN ===== */
+window.handleGoogleCredential = async (resp)=>{
+  try{
+    setStatusText('Signing in…');
+    const idToken=resp.credential;
+    const r=await safeFetch(WEB_APP_URL,{body:JSON.stringify({action:'googleLogin',idToken})});
+    const data=await ensureJson(r);
+    if(!data.ok) throw new Error(data.error||'Login failed');
+    setToken(data.data.token);
+    showLogin(false);
+    await refreshTasks();
+    await initFirebase();
+  }catch(e){
+    alert('Login error: '+e.message);
+    showLogin(true);
+  }
+};
+function initGsi(){
+  if(!window.google) return;
+  window.google.accounts.id.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    callback: handleGoogleCredential,
+    auto_select:false
+  });
+  window.google.accounts.id.renderButton(
+    document.getElementById('gsiBtn'),
+    { theme:'filled_blue', size:'large', shape:'pill', text:'signin_with' }
+  );
+}
+async function doLogout(){
+  try{ await safeFetch(WEB_APP_URL,{body:JSON.stringify(addTokenToPayload({action:'logout'}))}); }catch(e){}
+  setToken('');
+  showLogin(true);
+}
+
+/* ===== FIREBASE / FCM ===== */
+async function initFirebase(){
+  try{
+    firebase.initializeApp(FIREBASE_CONFIG);
+    const messaging=firebase.messaging();
+    if('serviceWorker' in navigator){
+      await navigator.serviceWorker.register('./firebase-messaging-sw.js');
+    }
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted'){ console.warn('Notifications denied'); return; }
+    const token=await messaging.getToken({vapidKey:VAPID_PUBLIC_KEY});
+    if(token){
+      const r=await safeFetch(WEB_APP_URL,{body:JSON.stringify(addTokenToPayload({action:'registerFcmToken',fcmToken:token}))});
+      const res=await ensureJson(r);
+      if(!res.ok) console.warn('FCM register failed:',res.error);
+    }
+    messaging.onMessage(payload=>{
+      const data=payload?.data||{};
+      // Basic formatting for due reminders
+      if(data.type==='dueReminder' && !data.title && data.dueDate){
+        data.title='Task Reminder';
+      }
+      if(data.title){
+        new Notification(data.title,{ body:data.body||'', data });
+      }
+    });
+  }catch(e){
+    console.warn('FCM init error',e);
+  }
+}
+
+/* ===== API ===== */
+async function apiListTasks(){
+  const u=new URL(WEB_APP_URL); u.searchParams.set('action','list'); addTokenToUrl(u);
+  const r=await fetch(u.toString(),{method:'GET'}); return ensureJson(r);
+}
+async function apiAddTask(t){
+  const r=await safeFetch(WEB_APP_URL,{body:JSON.stringify(addTokenToPayload({action:'addTask',...t}))});
+  return ensureJson(r);
+}
+async function apiUpdateTask(t){
+  const r=await safeFetch(WEB_APP_URL,{body:JSON.stringify(addTokenToPayload({action:'updateTask',...t}))});
+  return ensureJson(r);
+}
+async function apiToggleComplete(id,completed){
+  const r=await safeFetch(WEB_APP_URL,{body:JSON.stringify(addTokenToPayload({action:'toggleComplete',id,completed}))});
+  return ensureJson(r);
+}
+async function apiDeleteTask(id){
+  const r=await safeFetch(WEB_APP_URL,{body:JSON.stringify(addTokenToPayload({action:'deleteTask',id}))});
+  return ensureJson(r);
+}
+
+/* ===== RENDER TASKS ===== */
+const PRIORITY_ORDER={Urgent:0,High:1,Medium:2};
+function sortTasks(tasks){
+  return tasks.slice().sort((a,b)=>{
+    const pa=PRIORITY_ORDER[a.priority]??999;
+    const pb=PRIORITY_ORDER[b.priority]??999;
+    if(pa!==pb) return pa-pb;
+    const ad=a.dueDate?new Date(a.dueDate).getTime():Infinity;
+    const bd=b.dueDate?new Date(b.dueDate).getTime():Infinity;
+    if(ad!==bd) return ad-bd;
+    const ac=a.createdAt?new Date(a.createdAt).getTime():0;
+    const bc=b.createdAt?new Date(b.createdAt).getTime():0;
+    return bc-ac;
+  });
+}
+function applyFilter(t){
+  switch(CURRENT_FILTER){
+    case 'urgent': return t.priority==='Urgent';
+    case 'high': return t.priority==='High';
+    case 'medium': return t.priority==='Medium';
+    case 'open': return t.status==='Open';
+    case 'done': return t.status==='Done';
+    default: return true;
+  }
+}
+function priorityClass(p){
+  const x=(p||'').toLowerCase();
+  if(x==='urgent') return 'urgent';
+  if(x==='high') return 'high';
+  return 'medium';
+}
+function renderTasks(){
+  const list=qs('#tasks'), empty=qs('#emptyTasks'), loading=qs('#loadingTasks');
+  loading.style.display='none';
+  list.innerHTML='';
+  const arr=sortTasks(TASKS).filter(applyFilter);
+  if(!arr.length){ empty.style.display='block'; return; }
+  empty.style.display='none';
+  for(const t of arr){
+    const wrap=document.createElement('div');
+    wrap.className='task'+(t.status==='Done'?' done':'');
+    const left=document.createElement('div'); left.className='left';
+    const cb=document.createElement('input'); cb.type='checkbox'; cb.checked=(t.status==='Done');
+    cb.addEventListener('change',()=>onToggleComplete(t,cb.checked));
+    left.appendChild(cb);
+    const main=document.createElement('div');
+    const title=document.createElement('div'); title.className='title'; title.textContent=t.title;
+    const meta=document.createElement('div'); meta.className='meta';
+    const priority=document.createElement('span'); priority.className='badge '+priorityClass(t.priority); priority.textContent=t.priority||'Medium';
+    const due=document.createElement('span'); due.className='badge'; due.textContent=t.dueDate?('Due: '+formatDateTime(t.dueDate)):'No due date';
+    meta.appendChild(priority); meta.appendChild(due);
+    main.appendChild(title); main.appendChild(meta);
+    if(t.description){
+      const desc=document.createElement('div'); desc.className='meta'; desc.textContent=t.description;
+      main.appendChild(desc);
+    }
+    const right=document.createElement('div');
+    right.style.display='flex'; right.style.gap='8px';
+    const edit=document.createElement('button'); edit.className='icon-btn'; edit.title='Edit'; edit.textContent='✎';
+    edit.addEventListener('click',()=>openEditTask(t));
+    const del=document.createElement('button'); del.className='icon-btn'; del.style.borderColor='rgba(255,90,95,0.4)'; del.title='Delete'; del.textContent='✕';
+    del.addEventListener('click',()=>openDeleteTask(t));
+    right.appendChild(edit); right.appendChild(del);
+
+    wrap.appendChild(left); wrap.appendChild(main); wrap.appendChild(right);
+    list.appendChild(wrap);
+  }
+}
+
+/* ===== TASK EVENTS ===== */
+function openAddTask(){
+  qs('#addTitle').value='';
+  qs('#addDescription').value='';
+  qs('#addDue').value='';
+  openModal('modalAddTask');
+  setTimeout(()=>qs('#addTitle').focus(),50);
+}
+async function saveAddTask(){
+  const title=qs('#addTitle').value.trim();
+  const description=qs('#addDescription').value.trim();
+  const dueDate=qs('#addDue').value.trim();
+  if(!title){ alert('Title required'); return; }
+  setStatusText('Adding…'); qs('#addSaveBtn').disabled=true;
+  const r=await apiAddTask({title,description,dueDate});
+  qs('#addSaveBtn').disabled=false;
+  if(r.ok){
+    TASKS.unshift(r.data);
+    renderTasks();
+    closeModal('modalAddTask');
+    setStatusText('Added');
+  } else handleAuthError(r);
+}
+function openEditTask(t){
+  EDIT_TASK=t;
+  qs('#editTitle').value=t.title||'';
+  qs('#editDescription').value=t.description||'';
+  qs('#editDue').value=t.dueDate?toLocalDateTimeValue(t.dueDate):'';
+  qs('#editCompleted').checked=(t.status==='Done');
+  openModal('modalEditTask');
+}
+async function saveEditTask(){
+  if(!EDIT_TASK) return;
+  const id=EDIT_TASK.id;
+  const title=qs('#editTitle').value.trim();
+  const description=qs('#editDescription').value.trim();
+  const dueDate=qs('#editDue').value.trim();
+  const status=qs('#editCompleted').checked?'Done':'Open';
+  if(!title){ alert('Title required'); return; }
+  setStatusText('Saving…'); qs('#editSaveBtn').disabled=true;
+  const r=await apiUpdateTask({id,title,description,dueDate,status});
+  qs('#editSaveBtn').disabled=false;
+  if(r.ok){
+    const idx=TASKS.findIndex(x=>x.id===id);
+    if(idx!==-1) TASKS[idx]=r.data;
+    renderTasks();
+    closeModal('modalEditTask');
+    setStatusText('Saved');
+    EDIT_TASK=null;
+  } else handleAuthError(r);
+}
+function openDeleteTask(t){
+  DELETE_TASK_REF=t;
+  qs('#deleteTaskTitle').textContent=t.title||'';
+  openModal('modalDeleteTask');
+}
+async function confirmDeleteTask(){
+  if(!DELETE_TASK_REF) return;
+  setStatusText('Deleting…'); qs('#deleteConfirmBtn').disabled=true;
+  const r=await apiDeleteTask(DELETE_TASK_REF.id);
+  qs('#deleteConfirmBtn').disabled=false;
+  if(r.ok){
+    TASKS=TASKS.filter(x=>x.id!==DELETE_TASK_REF.id);
+    renderTasks();
+    closeModal('modalDeleteTask');
+    setStatusText('Deleted');
+    DELETE_TASK_REF=null;
+  } else handleAuthError(r);
+}
+async function onToggleComplete(task,completed){
+  const r=await apiToggleComplete(task.id,completed);
+  if(r.ok){
+    const idx=TASKS.findIndex(x=>x.id===task.id);
+    if(idx!==-1) TASKS[idx]=r.data;
+    renderTasks();
+  } else handleAuthError(r);
+}
+
+/* ===== FILTERS ===== */
+function initFilters(){
+  qsa('.chip').forEach(ch=>{
+    ch.addEventListener('click',()=>{
+      qsa('.chip').forEach(c=>c.classList.remove('active'));
+      ch.classList.add('active');
+      CURRENT_FILTER=ch.getAttribute('data-filter');
+      renderTasks();
+    });
+  });
+}
+
+/* ===== MODALS ===== */
+function openModal(id){
+  const w=qs('#'+id);
+  if(!w) return;
+  w.classList.add('open');
+  w.setAttribute('aria-hidden','false');
+}
+function closeModal(id){
+  const w=qs('#'+id);
+  if(!w) return;
+  w.classList.remove('open');
+  w.setAttribute('aria-hidden','true');
+}
+function wireModalClose(){
+  qsa('[data-close]').forEach(el=>{
+    el.addEventListener('click',()=>closeModal(el.getAttribute('data-close')));
+  });
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){
+      ['modalAddTask','modalEditTask','modalDeleteTask'].forEach(closeModal);
+    }
+  });
+}
+
+/* ===== REFRESH ===== */
+async function refreshTasks(){
+  setStatusText('Syncing…');
+  qs('#loadingTasks').style.display='block';
+  qs('#emptyTasks').style.display='none';
+  const r=await apiListTasks();
+  if(r.ok){
+    TASKS=r.data||[];
+    renderTasks();
+    setStatusText('Synced');
+  } else {
+    setStatusText('Error');
+    handleAuthError(r);
+  }
+}
+
+/* ===== FAB ===== */
+function onFab(){ openAddTask(); }
+
+/* ===== ERROR HANDLING ===== */
+function handleAuthError(r){
+  if(r && (r.error||'').toLowerCase().includes('unauthorized')){
+    showLogin(true);
+  } else {
+    alert('Error: '+(r.error||'Unknown'));
+  }
+}
+
+/* ===== INIT ===== */
+async function init(){
+  initGsi();
+  initFilters();
+  wireModalClose();
+  qs('#fabAdd').addEventListener('click',onFab);
+  qs('#refreshBtn').addEventListener('click',refreshTasks);
+  qs('#logoutBtn').addEventListener('click',doLogout);
+  qs('#addSaveBtn').addEventListener('click',saveAddTask);
+  qs('#editSaveBtn').addEventListener('click',saveEditTask);
+  qs('#deleteConfirmBtn').addEventListener('click',confirmDeleteTask);
+
+  if(!SESSION_TOKEN){
+    showLogin(true);
+  } else {
+    showLogin(false);
+    await refreshTasks();
+    await initFirebase();
+  }
+}
+document.addEventListener('DOMContentLoaded',init);
+</script>
+</body>
+</html>
